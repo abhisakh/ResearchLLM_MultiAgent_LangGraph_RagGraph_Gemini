@@ -4,6 +4,7 @@ Retrieval's page fetch is replaced by canned pages; RAG uses fake embeddings and
 cross-encoder. These replace the CLI harness that used to live in rag_agents.py.
 """
 import hashlib
+import threading
 
 import pytest
 
@@ -111,9 +112,24 @@ CHUNKS = [
 
 
 @pytest.fixture
-def rag_agent(rag_module, vector_db_module, monkeypatch):
+def created_indexes():
+    """Every vector index the RAG agent built, in order (one per run)."""
+    return []
+
+
+@pytest.fixture
+def index_factory(vector_db_module, created_indexes):
+    def factory():
+        index = vector_db_module.VectorDBWrapper()
+        created_indexes.append(index)
+        return index
+    return factory
+
+
+@pytest.fixture
+def rag_agent(rag_module, index_factory, monkeypatch):
     monkeypatch.setattr(rag_module, "client", object())  # RAG is skipped when no LLM client exists
-    return rag_module.RAGAgent(vector_db=vector_db_module.VectorDBWrapper())
+    return rag_module.RAGAgent(vector_db_factory=index_factory)
 
 
 def rag_state(chunks):
@@ -141,9 +157,66 @@ def test_rag_selects_the_relevant_chunk_and_its_neighbours(rag_agent):
     assert context.index(CHUNKS[1]["text"]) < context.index(CHUNKS[3]["text"])
 
 
-def test_rag_indexes_the_chunks_it_receives(rag_agent):
+def test_rag_indexes_the_chunks_it_receives(rag_agent, created_indexes):
     rag_agent.execute(rag_state(CHUNKS))
-    assert rag_agent.vector_db.index.ntotal == len(CHUNKS)
+    assert created_indexes[-1].index.ntotal == len(CHUNKS)
+
+
+def test_every_run_starts_with_an_empty_index_of_its_own(rag_agent, created_indexes):
+    rag_agent.execute(rag_state(CHUNKS))
+    rag_agent.execute(rag_state(CHUNKS[:1]))
+
+    assert len(created_indexes) == 2
+    assert created_indexes[0] is not created_indexes[1]
+    assert created_indexes[1].index.ntotal == 1  # nothing left over from the first run
+
+
+def test_two_runs_at_the_same_time_only_see_their_own_documents(rag_module, vector_db_module, monkeypatch):
+    """The API runs research requests in parallel threads with ONE shared RAG agent. Both runs here index
+    their chunks and then wait for each other before searching, so both indexes are full at the same moment:
+    with a shared index, each run would retrieve (and could cite) the other run's documents."""
+    monkeypatch.setattr(rag_module, "client", object())
+    both_indexed = threading.Barrier(2, timeout=10)
+
+    class IndexThatWaits(vector_db_module.VectorDBWrapper):
+        def search(self, query, k=20):
+            both_indexed.wait()
+            return super().search(query, k)
+
+    agent = rag_module.RAGAgent(vector_db_factory=IndexThatWaits)
+    runs = {
+        "perovskite": ("CsSnI3 bandgap stability", "https://a.org/perovskite",
+                       ["CsSnI3 bandgap stability with SnF2.", "Tin perovskite films degrade in air."]),
+        "crispr": ("CRISPR sickle cell therapy", "https://b.org/crispr",
+                   ["CRISPR editing of BCL11A for sickle cell.", "Gene therapy trial outcomes."]),
+    }
+    results, errors = {}, []
+
+    def run(name):
+        query, url, texts = runs[name]
+        state = new_research_state(query)
+        state.update(semantic_query=query, full_text_chunks=[
+            {"chunk_id": rag_module.make_chunk_id("arxiv_search", url, i), "doc_id": url, "source": "arxiv_search", "text": t}
+            for i, t in enumerate(texts)
+        ])
+        try:
+            results[name] = agent.execute(state)
+        except Exception as exc:  # surfaced below; an exception in a thread would otherwise be lost
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=(name,)) for name in runs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors
+    for name, (_, url, texts) in runs.items():
+        selected = results[name]["context_chunks"]
+        assert selected
+        assert {c["doc_id"] for c in selected} == {url}
+        other_texts = [t for other, (_, _, ts) in runs.items() if other != name for t in ts]
+        assert not any(t in results[name]["filtered_context"] for t in other_texts)
 
 
 def test_rag_with_no_chunks_reports_no_context(rag_agent):
@@ -153,14 +226,14 @@ def test_rag_with_no_chunks_reports_no_context(rag_agent):
     assert state["next"] == "supervisor_agent"
 
 
-def test_rag_is_skipped_without_an_llm_client(rag_module, vector_db_module, monkeypatch):
+def test_rag_is_skipped_without_an_llm_client(rag_module, index_factory, created_indexes, monkeypatch):
     monkeypatch.setattr(rag_module, "client", None)
-    agent = rag_module.RAGAgent(vector_db=vector_db_module.VectorDBWrapper())
+    agent = rag_module.RAGAgent(vector_db_factory=index_factory)
 
     state = agent.execute(rag_state(CHUNKS))
 
     assert state["filtered_context"] == "No relevant context found."
-    assert agent.vector_db.index.ntotal == 0
+    assert created_indexes == []  # no index built, nothing embedded
 
 
 # --------------------------------------------------------------------------------------

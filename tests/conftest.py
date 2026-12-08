@@ -130,12 +130,10 @@ class FakeCrossEncoder:
 
 
 @pytest.fixture
-def vector_db_module(monkeypatch, tmp_path):
-    """backend.core.vector_db wired to a temp folder and fake embeddings (no model download)."""
+def vector_db_module(monkeypatch):
+    """backend.core.vector_db with fake embeddings (no model download)."""
     import backend.core.vector_db as vdb
 
-    monkeypatch.setattr(vdb, "VECTOR_INDEX_PATH", str(tmp_path / "vector_index.faiss"))
-    monkeypatch.setattr(vdb, "VECTOR_DATA_PATH", str(tmp_path / "vector_data.pkl"))
     monkeypatch.setattr(vdb, "EMBEDDING_PROVIDER", "local")
     monkeypatch.setattr(vdb, "preload_embedding_model", lambda: None)
     monkeypatch.setattr(vdb, "get_embedding", lambda text: _fake_embedding(text, vdb.DIMENSION))
@@ -223,16 +221,11 @@ def api(monkeypatch, tmp_path):
             return script["result"]
 
     class ScriptedGraph:
-        def __init__(self, vector_db=None, agents=None):
+        def __init__(self, agents=None):
             self.graph = ScriptedApp()
-
-    class FakeVectorDB:
-        def reset_db(self):
-            pass
 
     stubs = {
         "backend.graph.research_graph": _stub_module("backend.graph.research_graph", ResearchGraph=ScriptedGraph),
-        "backend.core.vector_db": _stub_module("backend.core.vector_db", VectorDBWrapper=FakeVectorDB),
     }
     with isolated_import("backend.backend", stubs) as module:
         with TestClient(module.app) as client:  # entering the client runs the app's lifespan (startup)

@@ -1,11 +1,12 @@
 import hashlib
 import logging
 import os
+import threading
 import time
 import re
 from io import BytesIO
 from urllib.parse import urljoin
-from typing import Dict, List, Any, Optional
+from typing import Callable, Dict, List, Any, Optional
 from pypdf import PdfReader
 from sentence_transformers import CrossEncoder
 from bs4 import BeautifulSoup
@@ -13,7 +14,7 @@ from bs4 import BeautifulSoup
 from backend.core.research_state import ResearchState
 from backend.core.text_repair import repair_pdf_text
 from backend.core.url_safety import check_public_url, public_only_session
-from backend.core.vector_db import VectorDBWrapper
+from backend.core.vector_db import VectorDBWrapper, warm_up_embeddings
 from backend.core.utilities import (
     client, LLM_MODEL
 )
@@ -246,16 +247,22 @@ class RAGAgent:
         self,
         agent_id: str = "rag_agent",
         max_chunks_to_keep: int = 8,
-        vector_db: Optional[VectorDBWrapper] = None,
+        vector_db_factory: Optional[Callable[[], VectorDBWrapper]] = None,
     ):
         self.id = agent_id
         self.max_chunks_to_keep = max_chunks_to_keep
 
-        # Use the shared vector DB if one is passed in, otherwise open the default one (the embedding
-        # function and its dimension come from backend/core/utilities.py).
-        self.vector_db = vector_db if vector_db is not None else VectorDBWrapper()
+        # Every run gets a new, empty index (see execute). This one agent object serves all requests, and the API
+        # runs several at once: a shared index let one request's chunks leak into another request's report.
+        # Tests pass a factory to look at the index a run built.
+        self.vector_db_factory = vector_db_factory or VectorDBWrapper
 
+        # The models load once per process, at graph build time (application startup), not on the first request.
+        warm_up_embeddings()
         self.reranker = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
+        # The reranker is shared by all runs. Its Hugging Face tokenizer must not be used by two threads at once
+        # ("Already borrowed" errors), so concurrent runs take turns; scoring 30 pairs takes well under a second.
+        self._rerank_lock = threading.Lock()
 
     def _passes_keyword_gate(self, chunk_text: str, literal_term: str, source: str = "") -> bool:
         """
@@ -304,18 +311,21 @@ class RAGAgent:
         query = state.get('semantic_query', '')
         literal_term = state.get('api_search_term', '').lower()
 
-        # 1. Vector DB Indexing with embedding model
-        logger.info(f'[{self.id.upper()} INDEX] Adding {len(chunks_for_db)} chunks to vector database...')
-        self.vector_db.add_chunks(chunks_for_db)
+        # 1. Index this run's chunks in an index of its own. full_text_chunks holds every chunk of the run so far,
+        # so a refinement pass rebuilds the index from all of them (incl. the documents newly retrieved).
+        vector_db = self.vector_db_factory()
+        logger.info(f'[{self.id.upper()} INDEX] Adding {len(chunks_for_db)} chunks to this run\'s vector index...')
+        vector_db.add_chunks(chunks_for_db)
 
         # 2. Vector Search using embedding model (Top 30 candidates)
-        top_k_results = self.vector_db.search(query, k=30)
+        top_k_results = vector_db.search(query, k=30)
 
         # 3. Cross-Encoder Reranking
         if top_k_results and query:
             logger.info(f'[{self.id.upper()} RERANK] Scoring top {len(top_k_results)} candidates...')
             sentence_pairs = [[query, res[0]['text']] for res in top_k_results]
-            scores = self.reranker.predict(sentence_pairs)
+            with self._rerank_lock:
+                scores = self.reranker.predict(sentence_pairs)
             reranked_list = sorted([(top_k_results[i][0], scores[i]) for i in range(len(top_k_results))], key=lambda x: x[1], reverse=True)
             top_k_results = reranked_list
             ACTIVE_THRESHOLD = -5.0
@@ -325,7 +335,7 @@ class RAGAgent:
         # 4. Neighbor Expansion & Keyword Filtering
         # Group the chunks by document in reading order, and remember each chunk's position by its ID.
         doc_map: Dict[str, List[Dict[str, Any]]] = {}
-        for c in self.vector_db.text_store:
+        for c in vector_db.text_store:
             doc_id = c.get('doc_id')
             if doc_id:
                 doc_map.setdefault(doc_id, []).append(c)

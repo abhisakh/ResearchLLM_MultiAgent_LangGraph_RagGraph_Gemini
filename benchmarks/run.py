@@ -141,7 +141,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     from backend.main import initialize_research_session, run_research_query
 
     def run_query(text: str) -> Dict[str, Any]:
-        # A fresh session per question gives each one its own empty vector index. The CLI runner prints the whole
+        # A fresh session per question (every run also builds its own vector index). The CLI runner prints the whole
         # report and a graph, which would bury the benchmark's own output, so its stdout is discarded.
         with contextlib.redirect_stdout(io.StringIO()):
             return run_research_query(initialize_research_session(), text)

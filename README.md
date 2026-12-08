@@ -90,7 +90,7 @@ LLM_MODEL_FALLBACKS=           # optional: models to try when the daily quota of
 docker compose up --build
 ```
 
-UI at http://localhost:8501, API docs at http://localhost:8000/docs. Chat history is kept in a named volume; the FAISS index is rebuilt at startup.
+UI at http://localhost:8501, API docs at http://localhost:8000/docs. Chat history is kept in a named volume; each research run builds its own vector index in memory.
 
 **Local** (two terminals, both from the repository root):
 
@@ -115,12 +115,12 @@ The endpoints, response fields and stored data are described in [Backend and API
 ## Limitations and roadmap
 
 - **No benchmark results yet.** Quality is checked by CI gates and a weekly live audit, not a fixed evaluation set. A small benchmark ([`benchmarks/`](./benchmarks): time, Gemini requests, tokens, citation use and a lexical grounding score per question) is built and unit-tested, but has not been run on a real key yet.
-- **One research query at a time.** Requests share a single vector index that is reset per request, so concurrent requests would interfere. A per-request index is the fix.
+- **Up to 5 research runs at once** (the API's worker threads). Each run builds its own in-memory vector index, so parallel requests never see each other's documents; the shared embedding and reranking models take turns.
 - **The evaluation agent is an LLM judge,** so it reduces but does not remove unsupported claims.
 - **Tools run in-process** as LangGraph nodes rather than over the Model Context Protocol. See [`MCP_Comparison.md`](./MCP_Comparison.md).
 - **Prompt injection is limited, not solved.** The model has no tools, routing and citations are checked by code, and the retrieval agent refuses private network addresses, but a retrieved page can still steer what the report says. See the [security notes](docs/security.md).
 - **No authentication or rate limiting, and CORS allows all origins,** so do not expose the API publicly without hardening.
-- **The vector store is a local FAISS index with pickled metadata,** fine for a single user but not for a shared deployment.
+- **The vector index lives only for one run,** so nothing is cached between questions: a repeated question downloads and embeds its papers again.
 
 ## More documentation
 
