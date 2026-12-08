@@ -63,16 +63,7 @@ if EMBEDDING_PROVIDER == "local":
 else:
     DIMENSION = 3072 # Gemini embedding-001 dimension
 
-# Where the FAISS index and its pickled metadata live.
-# Defaults to the repository root (same place as before, so nothing moves for existing setups),
-# and no longer depends on the directory the app is started from.
-# Override with VECTOR_DATA_DIR (e.g. a mounted volume in Docker).
-VECTOR_DATA_DIR = Path(os.getenv("VECTOR_DATA_DIR") or _PROJECT_ROOT).expanduser().resolve()
-VECTOR_DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-# Kept as str: faiss.read_index / faiss.write_index do not accept Path objects.
-VECTOR_INDEX_PATH = str(VECTOR_DATA_DIR / "vector_index.faiss")
-VECTOR_DATA_PATH = str(VECTOR_DATA_DIR / "vector_data.pkl")
+# The vector index lives in memory, one per research run (see vector_db.py); nothing is written to disk.
 
 # Contact emails for the public APIs (NCBI asks for one; OpenAlex uses it for its "polite pool").
 # Set them in .env. Empty by default: the agents log a warning and still run.
@@ -365,13 +356,17 @@ def llm_json(call, *, label: str = "Gemini call") -> dict:
 # and the fast CI job does not need sentence-transformers installed.
 _LOCAL_EMBED_MODEL_NAME = "all-MiniLM-L6-v2"
 _local_model = None
+# Research runs execute in parallel threads but share this one model. The lock makes it load only once, and makes
+# runs take turns while encoding: its Hugging Face tokenizer must not be used by two threads at once.
+_local_model_lock = threading.Lock()
 
 
 def _get_local_model():
     global _local_model
-    if _local_model is None:
-        from sentence_transformers import SentenceTransformer
-        _local_model = SentenceTransformer(_LOCAL_EMBED_MODEL_NAME)
+    with _local_model_lock:
+        if _local_model is None:
+            from sentence_transformers import SentenceTransformer
+            _local_model = SentenceTransformer(_LOCAL_EMBED_MODEL_NAME)
     return _local_model
 
 
@@ -397,7 +392,9 @@ def get_embedding(text: str) -> np.ndarray:
 
     if EMBEDDING_PROVIDER == "local":
         try:
-            vec = _get_local_model().encode(text, convert_to_numpy=True).astype(np.float32)
+            model = _get_local_model()
+            with _local_model_lock:
+                vec = model.encode(text, convert_to_numpy=True).astype(np.float32)
         except Exception as e:
             logger.error(f'[LOCAL EMBEDDING ERROR] {e}')
             return zero

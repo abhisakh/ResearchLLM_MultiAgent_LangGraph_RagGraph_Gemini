@@ -1,4 +1,4 @@
-"""VectorDBWrapper: add, dedupe, persist, reset and search (fake embeddings, temp folder)."""
+"""VectorDBWrapper: add, dedupe and search, in memory, one index per run (fake embeddings)."""
 import pytest
 
 CHUNKS = [
@@ -37,11 +37,26 @@ def test_blank_chunks_are_ignored(db):
     assert db.index.ntotal == 0
 
 
-def test_index_survives_a_reload(db, vector_db_module):
+def test_the_same_text_twice_in_one_batch_is_stored_once(db):
+    db.add_chunks([CHUNKS[0], dict(CHUNKS[0])])
+    assert db.index.ntotal == 1
+
+
+def test_two_indexes_never_share_chunks(vector_db_module):
+    # Each research run builds its own index: what one run adds must be invisible to another run.
+    first, second = vector_db_module.VectorDBWrapper(), vector_db_module.VectorDBWrapper()
+    first.add_chunks(CHUNKS[:2])
+    second.add_chunks(CHUNKS[2:])
+
+    assert [c["text"] for c in first.text_store] == [c["text"] for c in CHUNKS[:2]]
+    assert all(chunk in CHUNKS[2:] for chunk, _ in second.search("cubic phase bandgap", k=30))
+
+
+def test_nothing_is_written_to_disk(db, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     db.add_chunks(CHUNKS)
-    reloaded = vector_db_module.VectorDBWrapper()
-    assert reloaded.index.ntotal == len(CHUNKS)
-    assert [c["text"] for c in reloaded.text_store] == [c["text"] for c in CHUNKS]
+    db.search("perovskite")
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(
@@ -73,10 +88,3 @@ def test_query_with_no_embeddable_words_returns_nothing(db):
     db.add_chunks(CHUNKS)
     assert db.search("??? !!!") == []
 
-
-def test_reset_clears_memory_and_disk(db, vector_db_module):
-    db.add_chunks(CHUNKS)
-    db.reset_db()
-    assert db.index.ntotal == 0
-    assert db.text_store == []
-    assert vector_db_module.VectorDBWrapper().index.ntotal == 0

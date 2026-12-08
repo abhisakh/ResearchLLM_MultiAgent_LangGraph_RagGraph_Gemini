@@ -4,7 +4,6 @@ import uuid
 from typing import Optional
 from backend.core.errors import describe_failure
 from backend.core.research_state import RECURSION_LIMIT, ResearchState, new_research_state
-from backend.core.vector_db import VectorDBWrapper
 from backend.graph.research_graph import ResearchGraph
 
 logger = logging.getLogger(__name__)
@@ -14,15 +13,10 @@ logger = logging.getLogger(__name__)
 # ==================================================================================================
 
 def initialize_research_session() -> ResearchGraph:
-    """Initializes the VectorDB and the LangGraph workflow."""
+    """Builds the LangGraph workflow (each run builds its own vector index, so nothing needs resetting)."""
     logger.info("*** RESEARCH AGENT SYSTEM INITIALIZATION ***")
 
-    # Initialize the database and ensure it's clean for a new session
-    vector_db = VectorDBWrapper()
-    vector_db.reset_db()
-
-    # Build the graph, passing the DB instance
-    research_graph = ResearchGraph(vector_db=vector_db)
+    research_graph = ResearchGraph()
 
     logger.info("*** INITIALIZATION COMPLETE ***")
     return research_graph

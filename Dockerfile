@@ -3,8 +3,6 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-# The FAISS index and its metadata are written here (see backend/core/utilities.py).
-ENV VECTOR_DATA_DIR=/app/data
 
 # System dependencies
 # - libgomp1: REQUIRED for FAISS (Vector DB) to function in Docker
@@ -26,7 +24,7 @@ RUN pip install --no-cache-dir --default-timeout=1000 \
     --extra-index-url https://download.pytorch.org/whl/cpu \
     -r requirements.txt
 
-# Copy the application code, then make /app and the data folder writable for the app user
+# Copy the application code, then make /app and the data folder (chat history volume) writable for the app user
 COPY --chown=appuser:appuser . .
 RUN mkdir -p /app/data \
     && chown appuser:appuser /app /app/data \

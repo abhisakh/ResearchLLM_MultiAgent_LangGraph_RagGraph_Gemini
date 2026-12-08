@@ -24,7 +24,6 @@ from backend.core.errors import ErrorKind, LLMCallError, describe_failure
 from backend.core.http_errors import http_response_for
 from backend.core.research_state import RECURSION_LIMIT, new_research_state
 from backend.graph.research_graph import ResearchGraph
-from backend.core.vector_db import VectorDBWrapper
 
 logger = logging.getLogger(__name__)
 
@@ -32,21 +31,22 @@ logger = logging.getLogger(__name__)
 executor = ThreadPoolExecutor(max_workers=5)
 
 research_workflow_instance: Optional[ResearchGraph] = None
-db_wrapper: Optional[VectorDBWrapper] = None
 research_agent_app: Any = None
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Builds the vector DB and research graph before the first request; frees the worker threads on shutdown."""
-    global research_workflow_instance, db_wrapper, research_agent_app
+    """Builds the research graph (and loads its models) before the first request; frees the worker threads on shutdown.
+
+    The graph holds no per-run data: each run builds its own vector index, so the worker threads can run
+    several research requests at once without seeing each other's documents.
+    """
+    global research_workflow_instance, research_agent_app
     logger.info('>> [API STARTUP] Initializing Research System...')
     try:
-        db_wrapper = VectorDBWrapper()
-        db_wrapper.reset_db()
-        research_workflow_instance = ResearchGraph(vector_db=db_wrapper)
+        research_workflow_instance = ResearchGraph()
         research_agent_app = research_workflow_instance.graph
-        logger.info('>> [API STARTUP] Initialization successful: Graph compiled and DB ready.')
+        logger.info('>> [API STARTUP] Initialization successful: Graph compiled and models loaded.')
     except Exception:
         logger.exception('>> [FATAL STARTUP ERROR]')
         raise
@@ -269,7 +269,7 @@ def _failure_http_error(session_id: str, failure: dict, visited_path=None, raw_s
 async def research_chat(q: Query):
     if not q.message.strip():
         raise HTTPException(status_code=400, detail="Message cannot be empty")
-    if not research_agent_app or not db_wrapper:
+    if not research_agent_app:
         raise HTTPException(status_code=503, detail="Research system not initialized.")
 
     session_id = q.session_id or str(uuid.uuid4())
@@ -280,9 +280,6 @@ async def research_chat(q: Query):
 
     started = time.perf_counter()
     try:
-        db_wrapper.reset_db()
-        logger.info('>> [SYSTEM] Vector Database reset.')
-
         initial_state = new_research_state(q.message)
 
         logger.info('>> [AGENT] Invoking Research Workflow...')

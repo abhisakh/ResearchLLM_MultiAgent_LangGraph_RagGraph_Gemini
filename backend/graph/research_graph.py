@@ -3,7 +3,6 @@ from langgraph.graph import StateGraph, END
 from typing import Dict, Optional
 
 from backend.core.research_state import ResearchState
-from backend.core.vector_db import VectorDBWrapper
 
 # --- 1. Import Agents ---
 from backend.agents.procedural_agents import CleanQueryAgent
@@ -21,13 +20,11 @@ logger = logging.getLogger(__name__)
 
 
 class ResearchGraph:
-    def __init__(self, vector_db: Optional[VectorDBWrapper] = None, agents: Optional[Dict[str, object]] = None):
+    def __init__(self, agents: Optional[Dict[str, object]] = None):
         # `agents` replaces the real agents (tests pass stubs with an .execute(state) method) while the
-        # graph wiring below stays exactly the production wiring.
-        if agents is None and vector_db is None:
-            vector_db = VectorDBWrapper()
-        self.vector_db = vector_db
-        logger.info('>> [INIT] Initializing Central Hub Graph with VectorDB.')
+        # graph wiring below stays exactly the production wiring. The RAG agent builds a vector index per run,
+        # so the compiled graph holds no per-run data and one graph can serve several requests at once.
+        logger.info('>> [INIT] Initializing Central Hub Graph.')
         self.graph = self._build_graph(agents)
 
     def _create_agents(self) -> Dict[str, object]:
@@ -45,7 +42,7 @@ class ResearchGraph:
             "materials_search": MaterialsAgent(),
             "web_search": WebAgent(),
             "retrieval_agent": RetrievalAgent(),
-            "rag_agent": RAGAgent(vector_db=self.vector_db),
+            "rag_agent": RAGAgent(),
             "synthesis_agent": SynthesisAgent(),
             "evaluation_agent": EvaluationAgent(),
         }
