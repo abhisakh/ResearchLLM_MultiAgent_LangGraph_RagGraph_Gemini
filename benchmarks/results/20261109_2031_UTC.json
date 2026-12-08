@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "date": "2026-11-09 20:31 UTC",
+    "model": "models/gemini-3.6-flash",
+    "requests_per_minute": 5
+  },
+  "summary": {
+    "questions": 1,
+    "completed": 1,
+    "failed": 0,
+    "passed": 1,
+    "total_requests": 5,
+    "mean_seconds": 178.3,
+    "median_seconds": 178.3,
+    "mean_requests": 5,
+    "mean_tokens": 11146,
+    "mean_refinement_cycles": 0,
+    "mean_sources_cited": 3,
+    "mean_citation_coverage": 0.935,
+    "mean_grounding_score": 0.731,
+    "mean_invalid_citation_rate": 0.0
+  },
+  "records": [
+    {
+      "id": "ssm-vs-transformers",
+      "question": "How do state space models compare with transformers for long-sequence modelling?",
+      "expect": "report",
+      "status": "ok",
+      "failure_kind": null,
+      "seconds": 178.3,
+      "requests": 5,
+      "prompt_tokens": 5700,
+      "output_tokens": 1798,
+      "thinking_tokens": 3648,
+      "refinement_cycles": 0,
+      "evaluation_unavailable": false,
+      "documents_retrieved": 12,
+      "sources_cited": 3,
+      "citation_markers": 37,
+      "invalid_citations_removed": 0,
+      "invalid_citation_rate": 0.0,
+      "claim_sentences": 31,
+      "citation_coverage": 0.935,
+      "grounding_score": 0.731,
+      "weakest_cited_sentences": [
+        {
+          "score": 0.45,
+          "sentence": "Iterative refinements like Mamba-2 offer a $2\\text{--}8\\times$ speedup over earlier SSM implementations [2]."
+        },
+        {
+          "score": 0.5,
+          "sentence": "Models such as S4 leverage linear state-space formulations that can be unrolled as convolutions during training (enabling fast, parallel GPU computation via calculated convolution kernels) and operated as linear recurrence relations during inference (allowing low-memory, mask-free autoregressive generation) [3]."
+        },
+        {
+          "score": 0.5,
+          "sentence": "Ongoing research focuses on improving hardware-level kernel optimizations, refining selective state-space algorithms, and expanding SSM usability in real-time multimodal processing [2]."
+        }
+      ],
+      "report": "## Introduction and Scope of Review\n\nSequence modeling historically relied on Recurrent Neural Networks (RNNs) and Long Short-Term Memory (LSTM) networks; however, these architectures are constrained by $O(1)$ hidden state look-back windows, limited memory capacity, and susceptibility to exploding or vanishing gradients [1]. The advent of Transformer architectures shifted this paradigm due to superior performance across domains, but Transformers introduce a quadratic computational complexity of $O(N^2)$ with respect to sequence length $N$, alongside challenges in handling inductive bias and positional encoding requirements [1][2][3]. While spectral and convolutional Transformer variants have been proposed, managing extremely long sequences efficiently remains a critical bottleneck [1].\n\nStructured State Space Models (SSMs)\u2014such as S4, S5, Mamba, and their variants\u2014have emerged as scalable alternatives that provide linear computational complexity $O(N)$ while capturing long-range dependencies [1][2]. This report provides a comparative analysis of SSMs versus Transformer architectures for long-sequence modeling. The review evaluates their theoretical foundations, computational efficiency, positional encoding mechanisms, hybrid integrations (e.g., Jamba, SPADE), performance across benchmark tasks, and current training challenges based on contemporary literature [1][2][3].\n\n---\n\n## Key Findings\n\n### 1. Computational Complexity and Inference Efficiency\n* **Scaling Behavior:** Transformers exhibit quadratic computational scaling ($O(N^2)$) in sequence length, making long-form sequence processing computationally expensive [1][2]. Conversely, SSMs achieve linear scaling ($O(N)$), substantially lowering memory overhead and accelerating inference [2].\n* **Inference Speed:** Empirical evaluations show SSM-based models achieving up to $60\\times$ faster inference compared to Transformers and traditional RNNs on long-range dependency benchmarks [2]. Iterative refinements like Mamba-2 offer a $2\\text{--}8\\times$ speedup over earlier SSM implementations [2].\n* **Dual RNN/CNN Nature:** Models such as S4 leverage linear state-space formulations that can be unrolled as convolutions during training (enabling fast, parallel GPU computation via calculated convolution kernels) and operated as linear recurrence relations during inference (allowing low-memory, mask-free autoregressive generation) [3].\n\n### 2. Architectural Evolution: From Structural S4 to Selective Mamba\n* **Structural SSMs (S4 & S5):** Early structured state space models like S4 address numerical instability and complexity by restricting state matrices to Normal Plus Low-Rank (NPLR) structures discretized via bilinear transformations [3]. S5 further expands this paradigm by introducing multi-input, multi-output (MIMO) state-space layers, enhancing parallelism to match Transformer performance with reduced computational resources [2].\n* **Selective SSMs (Mamba):** While early SSMs struggled with content-based reasoning, Mamba introduces input-dependent, selective state-space mechanisms [2]. Selective SSMs also utilize hierarchical gating to preserve essential sequence information while minimizing memory usage [2].\n\n### 3. Positional Encoding and Long-Context Stability\n* **Transformer Constraints:** Self-attention mechanisms in Transformers require explicit positional encodings or relative position representations, which increase computational complexity and can cause incompatibility with customized layers [3].\n* **Implicit Positional Capture in SSMs:** SSMs explicitly model continuous-time dynamics and do not require additional positional encodings [3]. Replacing self-attention blocks with S4 layers yields improved robustness for long-form sequence tasks, such as end-to-end automatic speech recognition (ASR) and text-to-speech (TTS) synthesis [3].\n\n### 4. Hybrid Transformer-SSM Architectures\n* **SPADE:** The State sPace AugmenteD TransformEr (SPADE) integrates SSM layers directly into Transformer architectures to combine global contextual capture via SSMs with local refinement via attention mechanisms [2].\n* **Jamba:** Hybrid architectures like Jamba interleave Transformer layers with Mamba components [2]. This hybrid structure achieves high throughput and reduces Key-Value (KV) cache memory usage by an order of magnitude compared to pure Transformer models [2].\n\n### 5. Application Spectrum and Empirical Benchmarks\n* **Benchmark Performance:** SSMs achieve competitive or superior performance on sequence and multi-modal benchmarks, including the Long Range Arena (LRA), WikiText, GLUE, The Pile, ImageNet, Kinetics-400, sstv2, and video datasets (Breakfast, COIN, LVU) [1][2].\n* **Speech and Audio:** In ASR evaluations on LibriSpeech and the Corpus of Spontaneous Japanese (CSJ), S4-based decoders demonstrate accuracy competitive with Transformer and Conformer models while showing higher robustness on long-form audio [3].\n* **Structured & Tabular Data:** Architectures such as MambaNet extend SSM capabilities to structured tabular data, outperforming traditional models in real-time prediction tasks such as transportation crash severity analysis [2].\n\n### 6. Existing Limitations and Open Challenges\n* **Scalability and Optimization:** Training SSMs efficiently at scale remains an open challenge compared to Transformers, which benefit from a mature, highly optimized hardware and software training ecosystem [2].\n* **Future Research:** Ongoing research focuses on improving hardware-level kernel optimizations, refining selective state-space algorithms, and expanding SSM usability in real-time multimodal processing [2].\n\n---\n\n## Conclusion\n\nState Space Models represent a computationally efficient alternative to Transformer architectures for long-sequence modeling. By replacing quadratic $O(N^2)$ self-attention with linear $O(N)$ state-space operations, SSMs reduce inference memory overhead, eliminate the need for explicit positional encodings, and provide up to $60\\times$ faster inference speeds [2][3]. Selective state mechanisms (e.g., Mamba) and MIMO formulations (e.g., S5) have narrowed the expressivity gap in content-reasoning tasks [2]. Furthermore, hybrid approaches such as Jamba demonstrate that integrating SSM components into Transformer models can reduce KV cache requirements by an order of magnitude [2]. Although training SSMs at scale remains challenging relative to the established Transformer optimization landscape, continuous advancements in selective mechanisms and hardware optimization position SSMs as key architectures for scalable sequence processing [2].\n\n## References\n\n[1] [Mamba-360: Survey of State Space Models as Transformer ...](https://arxiv.org/html/2404.16112v1) (Web)\n\n[2] [From S4 to Mamba: A Comprehensive Survey on Structured State ...](https://arxiv.org/pdf/2503.18970v2) (Web)\n\n[3] [Structured State Space Decoder for Speech Recognition and Synthesis](https://arxiv.org/pdf/2210.17098v1) (arXiv)",
+      "passed": true
+    }
+  ]
+}
