@@ -41,12 +41,30 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MP_API_KEY: ${{ secrets.MP_API_KEY }}
+          # The same optional settings as a local .env. A secret or variable that is not set arrives empty,
+          # which the app treats exactly like a missing line in .env.
+          ENTREZ_EMAIL: ${{ secrets.ENTREZ_EMAIL }}         # PubMed asks for a contact address
+          OPENALEX_EMAIL: ${{ secrets.OPENALEX_EMAIL }}     # OpenAlex's faster "polite pool"
+          S2_API_KEY: ${{ secrets.S2_API_KEY }}             # without it Semantic Scholar answers 429
+          LLM_MODEL: ${{ vars.LLM_MODEL }}                  # empty = the default model in utilities.py
+          LLM_MODEL_FALLBACKS: ${{ vars.LLM_MODEL_FALLBACKS }}  # tried when a model is overloaded or out of quota
           EMBEDDING_PROVIDER: local
           # One question needs 6+ Gemini calls; the free tier of some models allows 5 per minute. The app then
           # waits between calls instead of failing. Set the repository variable LLM_REQUESTS_PER_MINUTE (Settings >
           # Secrets and variables > Actions > Variables) to your model's real limit; 0 turns pacing off.
           LLM_REQUESTS_PER_MINUTE: ${{ vars.LLM_REQUESTS_PER_MINUTE || '5' }}
-        run: python -m pytest -m integration -s -W ignore tests/test_ai_rigor.py | tee research_audit.log
+        # -rs prints the reason when the test is skipped as inconclusive (Gemini stopped the run, see Gate 0)
+        run: python -m pytest -m integration -s -rs -W ignore tests/test_ai_rigor.py | tee research_audit.log
+
+      - name: Flag an inconclusive audit
+        # A skipped audit exits with 0 (green). This puts a visible warning on the run, so nobody reads
+        # "green" as "the pipeline was checked".
+        if: always()
+        shell: bash
+        run: |
+          if line=$(grep -m1 "AUDIT INCONCLUSIVE" research_audit.log); then
+            echo "::warning title=Audit inconclusive::${line#*AUDIT INCONCLUSIVE: }"
+          fi
 
       - name: Upload reasoning trace
         if: always()

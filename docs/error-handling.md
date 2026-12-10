@@ -8,7 +8,7 @@ Every failed Gemini call becomes a typed error, and the kind decides what happen
 |---|---|---|---|
 | `rate_limited` | 429, per-minute limit | Waits the pause Gemini asks for (about 60 s in total at most) and retries; the agent falls back if it persists | `503` + `Retry-After: 60` |
 | `quota_exhausted` | 429, daily quota | No retry. Tries the next model in `LLM_MODEL_FALLBACKS`, otherwise the run stops | `503` + `Retry-After` until midnight Pacific |
-| `transient` | 500, 503, timeout | Up to 3 retries with backoff, then the agent falls back | `503` + `Retry-After: 30` |
+| `transient` | 500, 503 "high demand", timeout | 3 retries after 5, 10 and 20 s, then the next model in `LLM_MODEL_FALLBACKS` (an overload hits one model at a time), then the agent falls back | `503` + `Retry-After: 30` |
 | `auth` | missing or invalid key | The run stops at once | `503`, names `GEMINI_API_KEY` |
 | `config` | unknown model name | The run stops at once | `503`, names `LLM_MODEL` |
 | `bad_request` | prompt too large | No retry; the agent falls back | `502` |

@@ -81,7 +81,7 @@ Create a `.env` file in the repository root (`cp .env.example .env`) and fill in
 GEMINI_API_KEY=your-key
 MP_API_KEY=your-key            # optional: Materials Project tool
 EMBEDDING_PROVIDER=local       # "local" (default) or "gemini"
-LLM_MODEL_FALLBACKS=           # optional: models to try when the daily quota of LLM_MODEL is used up
+LLM_MODEL_FALLBACKS=           # optional: models to try when LLM_MODEL is out of daily quota or overloaded
 ```
 
 **Docker:**

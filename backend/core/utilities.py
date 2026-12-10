@@ -89,7 +89,10 @@ else:
 # How each kind of failure is handled (the kinds are defined in errors.py):
 #   rate_limited     wait the pause Gemini asks for, then retry; give up once the waits would add up to
 #                    more than MAX_TOTAL_WAIT_SECONDS (the pipeline must not stall for minutes)
-#   transient        retry with exponential backoff (500/503, timeouts, dropped connections)
+#   transient        retry with exponential backoff: 5, 10, 20 s (500/503, timeouts, dropped connections). A 503
+#                    "high demand" spike can outlast a few seconds of retrying (it stopped the live audit of
+#                    2026-12-07 after 2+4+8 s), so the pauses are longer; generate_content_with_retry then tries
+#                    the next model, because an overload hits one model, not all of them
 #   quota_exhausted  daily quota used up: waiting is pointless, raise at once (the caller may switch model)
 #   auth / config    a person must fix the key or the model name: raise at once
 #   bad_request, content_blocked, bad_output, unknown
@@ -99,7 +102,7 @@ MAX_TOTAL_WAIT_SECONDS = 60.0
 RETRY_PADDING_SECONDS = 1.0   # added to the pause Gemini asks for, so the retry does not land a moment too early
 
 
-def call_with_retry(fn, *, max_retries: int = 3, initial_delay: float = 2.0,
+def call_with_retry(fn, *, max_retries: int = 3, initial_delay: float = 5.0,
                     max_total_wait: float = MAX_TOTAL_WAIT_SECONDS, label: str = "Gemini call"):
     """Call fn(), retrying only the failures that waiting can fix. Raises LLMCallError otherwise."""
     waited = 0.0
@@ -225,9 +228,14 @@ class LLMUsage:
 LLM_USAGE = LLMUsage()
 
 
+# Failures after which another model can still succeed: quotas are counted per model, and an overload (503
+# "high demand") usually hits one model at a time. Every other kind would fail the same way on any model.
+_SWITCH_MODEL_ON = (ErrorKind.QUOTA_EXHAUSTED, ErrorKind.TRANSIENT)
+
+
 def generate_content_with_retry(*args, **kwargs):
-    """client.models.generate_content with retry. If the daily quota of the requested model is used
-    up, the models in LLM_MODEL_FALLBACKS are tried in turn (quotas are counted per model)."""
+    """client.models.generate_content with retry. If the requested model's daily quota is used up, or it is
+    still overloaded after its retries, the models in LLM_MODEL_FALLBACKS are tried in turn."""
     if client is None:
         raise LLMCallError(ErrorKind.AUTH, "Gemini client is not initialised: set GEMINI_API_KEY in .env.",
                            label="generate_content")
@@ -250,8 +258,10 @@ def generate_content_with_retry(*args, **kwargs):
             return response
         except LLMCallError as error:
             is_last = position == len(models) - 1
-            if error.kind is ErrorKind.QUOTA_EXHAUSTED and not is_last:
-                logger.warning(f'[{label}] Daily quota used up. Switching to {models[position + 1]}.')
+            if error.kind in _SWITCH_MODEL_ON and not is_last:
+                why = ("Daily quota used up" if error.kind is ErrorKind.QUOTA_EXHAUSTED
+                       else "Still unavailable after its retries")
+                logger.warning(f'[{label}] {why}. Switching to {models[position + 1]}.')
                 continue
             raise
 

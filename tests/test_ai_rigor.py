@@ -14,6 +14,10 @@ if backend_dir not in sys.path:
     sys.path.append(backend_dir)
 
 
+# Failure kinds caused by the Gemini service, not by this code (see Gate 0)
+OUTSIDE_OUR_CONTROL = {"transient", "rate_limited", "quota_exhausted"}
+
+
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_research_integrity_locally():
@@ -46,7 +50,15 @@ async def test_research_integrity_locally():
 
     # Gate 0: The run itself must have finished. A run that stopped on an error can still carry a report
     # from an earlier step, which once let this test pass although the pipeline had failed.
-    assert not final_state.get("failure"), f"❌ Error: the run stopped before it finished: {final_state.get('failure')}"
+    # A run that Gemini stopped (overloaded, rate limit, daily quota used up) says nothing about this code, so it is
+    # reported as INCONCLUSIVE (skipped; the workflow shows a warning) instead of failed: a red audit must mean that
+    # the pipeline is broken. A bad key or model name stays a failure, because a person has to fix it.
+    failure = final_state.get("failure")
+    if failure and failure.get("kind") in OUTSIDE_OUR_CONTROL:
+        reason = f"Gemini stopped the run in {failure.get('agent')} ({failure.get('kind')}): {failure.get('message')}"
+        print(f"\nAUDIT INCONCLUSIVE: {reason}")
+        pytest.skip(f"Inconclusive: {reason}")
+    assert not failure, f"❌ Error: the run stopped before it finished: {failure}"
 
     # Gate 1: Report Generation
     final_report = final_state.get("final_report", "")

@@ -78,7 +78,7 @@ def test_per_minute_limit_waits_the_pause_google_asks_for(sleeps):
 def test_per_minute_limit_without_a_hint_backs_off_exponentially(sleeps):
     fn = Flaky(per_minute_429(), per_minute_429())
     assert utilities.call_with_retry(fn) == "ok"
-    assert sleeps == [2.0, 4.0]
+    assert sleeps == [5.0, 10.0]
 
 
 def test_waiting_longer_than_the_budget_gives_up_as_rate_limited(sleeps):
@@ -97,13 +97,13 @@ def test_transient_errors_are_retried_three_times_then_reported(sleeps):
         utilities.call_with_retry(fn)
     assert caught.value.kind is ErrorKind.TRANSIENT
     assert fn.calls == 4  # the first try and three retries
-    assert sleeps == [2.0, 4.0, 8.0]
+    assert sleeps == [5.0, 10.0, 20.0]  # 35 s in all: a "high demand" 503 often outlasts a few seconds
 
 
 def test_transient_error_that_clears_up_returns_the_result(sleeps):
     fn = Flaky(api_error(500, "INTERNAL"), result="recovered")
     assert utilities.call_with_retry(fn) == "recovered"
-    assert sleeps == [2.0]
+    assert sleeps == [5.0]
 
 
 def test_daily_quota_is_never_retried(sleeps):
@@ -206,6 +206,60 @@ def test_when_every_model_is_out_of_quota_the_last_error_is_raised(monkeypatch, 
         utilities.generate_content_with_retry(model="primary", contents="x")
     assert caught.value.kind is ErrorKind.QUOTA_EXHAUSTED
     assert asked == ["primary", "backup", "last_resort"]
+
+
+def overloaded():
+    """The 503 that stopped the live audit of 2026-12-07."""
+    return api_error(503, "UNAVAILABLE", "This model is currently experiencing high demand.")
+
+
+def test_an_overloaded_model_is_retried_then_the_next_model_answers(monkeypatch, sleeps):
+    def behaviour(model):
+        if model == "primary":
+            raise overloaded()
+        return f"answer from {model}"
+
+    client, asked = fake_client(behaviour)
+    monkeypatch.setattr(utilities, "client", client)
+    monkeypatch.setattr(utilities, "LLM_MODEL_FALLBACKS", ["backup"])
+
+    assert utilities.generate_content_with_retry(model="primary", contents="x") == "answer from backup"
+    assert asked == ["primary"] * 4 + ["backup"]  # the primary gets its retries first
+    assert sleeps == [5.0, 10.0, 20.0]
+
+
+def test_without_fallbacks_an_overload_is_reported_as_transient(monkeypatch, sleeps):
+    client, asked = fake_client(lambda model: (_ for _ in ()).throw(overloaded()))
+    monkeypatch.setattr(utilities, "client", client)
+    monkeypatch.setattr(utilities, "LLM_MODEL_FALLBACKS", [])
+
+    with pytest.raises(LLMCallError) as caught:
+        utilities.generate_content_with_retry(model="primary", contents="x")
+    assert caught.value.kind is ErrorKind.TRANSIENT
+    assert asked == ["primary"] * 4
+
+
+def test_when_every_model_is_overloaded_the_last_error_is_raised(monkeypatch, sleeps):
+    client, asked = fake_client(lambda model: (_ for _ in ()).throw(overloaded()))
+    monkeypatch.setattr(utilities, "client", client)
+    monkeypatch.setattr(utilities, "LLM_MODEL_FALLBACKS", ["backup"])
+
+    with pytest.raises(LLMCallError) as caught:
+        utilities.generate_content_with_retry(model="primary", contents="x")
+    assert caught.value.kind is ErrorKind.TRANSIENT
+    assert asked == ["primary"] * 4 + ["backup"] * 4
+
+
+def test_a_bad_request_does_not_switch_models(monkeypatch, sleeps):
+    # a prompt that is too large is too large for every model
+    client, asked = fake_client(lambda model: (_ for _ in ()).throw(api_error(400, "INVALID_ARGUMENT", "too large")))
+    monkeypatch.setattr(utilities, "client", client)
+    monkeypatch.setattr(utilities, "LLM_MODEL_FALLBACKS", ["backup"])
+
+    with pytest.raises(LLMCallError) as caught:
+        utilities.generate_content_with_retry(model="primary", contents="x")
+    assert caught.value.kind is ErrorKind.BAD_REQUEST
+    assert asked == ["primary"]
 
 
 def test_other_fatal_errors_do_not_switch_models(monkeypatch, sleeps):
